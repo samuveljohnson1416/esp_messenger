@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32 Controller</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 400px;
+            width: 100%;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 24px;
+        }
+        
+        .status {
+            padding: 10px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-weight: bold;
+            text-align: center;
+        }
+        
+        .connected {
+            background: #d4edda;
+            color: #155724;
+        }
+        
+        .disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        
+        .input-group {
+            margin-bottom: 20px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: bold;
+        }
+        
+        input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: border 0.3s;
+        }
+        
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        
+        button:active {
+            transform: scale(0.98);
+        }
+        
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .quick-buttons {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        
+        .quick-btn {
+            padding: 12px;
+            background: #f0f0f0;
+            border: 2px solid #ddd;
+            border-radius: 10px;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        
+        .quick-btn:active {
+            background: #e0e0e0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔄 ESP32 Servo Controller</h1>
+        
+        <div id="status" class="status disconnected">
+            Disconnected
+        </div>
+        
+        <div class="input-group">
+            <label>ESP32 IP Address:</label>
+            <input type="text" id="ipAddress" placeholder="e.g., 192.168.1.100">
+        </div>
+        
+        <button id="connectBtn" onclick="connect()">Connect</button>
+        
+        <div class="input-group" style="margin-top: 20px;">
+            <label>Send Message:</label>
+            <input type="text" id="message" placeholder="Type your message..." disabled>
+        </div>
+        
+        <button id="sendBtn" onclick="sendMessage()" disabled>Send</button>
+        
+        <div style="margin-top: 20px;">
+            <label>Servo Angle (0-180°):</label>
+            <input type="range" id="angleSlider" min="0" max="180" value="90" 
+                   style="width: 100%; margin-top: 10px;" 
+                   oninput="updateAngleDisplay()" disabled>
+            <div style="text-align: center; margin-top: 5px; font-size: 24px; font-weight: bold; color: #667eea;">
+                <span id="angleValue">90</span>°
+            </div>
+            <button onclick="moveServo()" id="moveBtn" disabled 
+                    style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); margin-top: 10px;">
+                Move Servo
+            </button>
+        </div>
+        
+        <div class="quick-buttons">
+            <button class="quick-btn" onclick="quickSend('servo open')" id="openBtn" disabled>📂 Open (90°)</button>
+            <button class="quick-btn" onclick="quickSend('servo close')" id="closeBtn" disabled>📁 Close (0°)</button>
+            <button class="quick-btn" onclick="quickSend('servo middle')" id="middleBtn" disabled>⏸️ Middle (45°)</button>
+            <button class="quick-btn" onclick="quickSend('servo 180')" id="maxBtn" disabled>↗️ Max (180°)</button>
+        </div>
+        
+        <div id="messagesContainer" style="margin-top: 20px; display: none;">
+            <label>Messages from ESP32:</label>
+            <div id="messages" style="background: #f8f9fa; border-radius: 10px; padding: 15px; max-height: 200px; overflow-y: auto; margin-top: 10px;"></div>
+        </div>
+    </div>
+
+    <script>
+        let ws;
+        let connected = false;
+        
+        function connect() {
+            const ip = document.getElementById('ipAddress').value;
+            
+            if (!ip) {
+                alert('Please enter ESP32 IP address');
+                return;
+            }
+            
+            try {
+                ws = new WebSocket(`ws://${ip}:81`);
+                
+                ws.onopen = function() {
+                    connected = true;
+                    updateStatus(true);
+                    console.log('Connected to ESP32');
+                };
+                
+                ws.onmessage = function(event) {
+                    console.log('Received from ESP32:', event.data);
+                    showReceivedMessage(event.data);
+                };
+                
+                ws.onclose = function() {
+                    connected = false;
+                    updateStatus(false);
+                    console.log('Disconnected from ESP32');
+                };
+                
+                ws.onerror = function(error) {
+                    console.error('WebSocket error:', error);
+                    alert('Failed to connect. Make sure ESP32 IP is correct');
+                };
+                
+            } catch(e) {
+                alert('Connection error: ' + e.message);
+            }
+        }
+        
+        function sendMessage() {
+            const msg = document.getElementById('message').value;
+            if (msg && connected) {
+                ws.send(msg);
+                document.getElementById('message').value = '';
+            }
+        }
+        
+        function quickSend(msg) {
+            if (connected) {
+                ws.send(msg);
+            }
+        }
+        
+        function updateAngleDisplay() {
+            const angle = document.getElementById('angleSlider').value;
+            document.getElementById('angleValue').textContent = angle;
+        }
+        
+        function moveServo() {
+            if (connected) {
+                const angle = document.getElementById('angleSlider').value;
+                ws.send('servo ' + angle);
+            }
+        }
+        
+        function showReceivedMessage(msg) {
+            const container = document.getElementById('messagesContainer');
+            const messagesDiv = document.getElementById('messages');
+            
+            container.style.display = 'block';
+            
+            const msgElement = document.createElement('div');
+            msgElement.style.cssText = 'background: white; padding: 10px; margin-bottom: 8px; border-radius: 8px; border-left: 4px solid #667eea;';
+            msgElement.innerHTML = `<strong>ESP32:</strong> ${msg}`;
+            
+            messagesDiv.appendChild(msgElement);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+        
+        function updateStatus(isConnected) {
+            const statusDiv = document.getElementById('status');
+            const messageInput = document.getElementById('message');
+            const sendBtn = document.getElementById('sendBtn');
+            const angleSlider = document.getElementById('angleSlider');
+            const moveBtn = document.getElementById('moveBtn');
+            const quickBtns = ['openBtn', 'closeBtn', 'middleBtn', 'maxBtn'];
+            
+            if (isConnected) {
+                statusDiv.textContent = '✓ Connected';
+                statusDiv.className = 'status connected';
+                messageInput.disabled = false;
+                sendBtn.disabled = false;
+                angleSlider.disabled = false;
+                moveBtn.disabled = false;
+                quickBtns.forEach(id => document.getElementById(id).disabled = false);
+            } else {
+                statusDiv.textContent = '✗ Disconnected';
+                statusDiv.className = 'status disconnected';
+                messageInput.disabled = true;
+                sendBtn.disabled = true;
+                angleSlider.disabled = true;
+                moveBtn.disabled = true;
+                quickBtns.forEach(id => document.getElementById(id).disabled = true);
+            }
+        }
+        
+        // Allow sending with Enter key
+        document.getElementById('message').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+    </script>
+</body>
+</html>
